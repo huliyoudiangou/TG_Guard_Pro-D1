@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, DEFAULT_QUESTIONS, DEFAULT_SPAM_RULES, DEFAULT_BIO_RULES } from './config.js';
+import { DEFAULT_CONFIG, BUILTIN_QUESTIONS, BUILTIN_SEED_VERSION, DEFAULT_SPAM_RULES, DEFAULT_BIO_RULES } from './config.js';
 import { parseRules } from './rules.js';
 
 const schemaPromises = new WeakMap();
@@ -50,14 +50,18 @@ export async function ensureDatabase(env, force = false) {
     promise = (async () => {
       const statements = SCHEMA_STATEMENTS.map((sql) => env.TG_GUARD_DB.prepare(sql));
       await env.TG_GUARD_DB.batch(statements);
-      const seeded = await env.TG_GUARD_DB.prepare('SELECT value FROM guard_config WHERE key=?').bind('questions_seeded').first();
-      if (!seeded) {
-        const countRow = await env.TG_GUARD_DB.prepare('SELECT COUNT(*) AS c FROM guard_questions').first();
-        const inserts = Number(countRow?.c || 0) === 0
-          ? DEFAULT_QUESTIONS.map(([q, a]) => env.TG_GUARD_DB.prepare('INSERT OR IGNORE INTO guard_questions(question,answer) VALUES(?,?)').bind(q, a))
-          : [];
-        inserts.push(env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_seeded', 'true'));
-        await env.TG_GUARD_DB.batch(inserts);
+      const gtFlag = await env.TG_GUARD_DB.prepare("SELECT value FROM guard_config WHERE key='geetest_enabled'").first();
+      if (!gtFlag) {
+        await env.TG_GUARD_DB.batch([
+          env.TG_GUARD_DB.prepare('INSERT OR IGNORE INTO guard_config(key,value) VALUES(?,?)').bind('geetest_enabled', 'false'),
+          env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('captcha_mode', 'off'),
+        ]);
+      }
+      const flags = (await env.TG_GUARD_DB.prepare("SELECT key,value FROM guard_config WHERE key IN ('questions_seeded','questions_builtin_version','questions_cleared')").all()).results || [];
+      const flagMap = Object.fromEntries(flags.map((r) => [r.key, r.value]));
+      // 已手动清空时不自动重灌；首次部署或旧 20 题版本升级时，无重复补齐 50 道内置题并保留自定义题。
+      if (flagMap.questions_cleared !== 'true' && (flagMap.questions_seeded !== 'true' || flagMap.questions_builtin_version !== BUILTIN_SEED_VERSION)) {
+        await insertBuiltinBatch(env, true);
       }
     })().catch((err) => {
       schemaPromises.delete(env.TG_GUARD_DB);
@@ -106,10 +110,29 @@ export async function setGroupConfig(env, chatId, patch) {
 }
 
 const ENV_MAP = {
-  turnstile_site_key: 'TURNSTILE_SITE_KEY', turnstile_secret_key: 'TURNSTILE_SECRET_KEY',
-  recaptcha_site_key: 'RECAPTCHA_SITE_KEY', recaptcha_secret_key: 'RECAPTCHA_SECRET_KEY',
-  geetest_id: 'GEETEST_ID', geetest_key: 'GEETEST_KEY',
+  geetest_id: 'GEETEST_ID',
+  geetest_key: 'GEETEST_KEY',
 };
+
+function builtinQuestionRow(item) {
+  const question = Array.isArray(item.options) ? JSON.stringify({ t: 'select', q: item.q, o: item.options }) : item.q;
+  return [question, String(item.a)];
+}
+
+async function insertBuiltinBatch(env, updateVersion) {
+  const rows = BUILTIN_QUESTIONS.map(builtinQuestionRow);
+  const statements = rows.map(([q, a]) => env.TG_GUARD_DB.prepare('INSERT OR IGNORE INTO guard_questions(question,answer) VALUES(?,?)').bind(q, a));
+  if (updateVersion) {
+    statements.push(
+      env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_seeded', 'true'),
+      env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_builtin_version', BUILTIN_SEED_VERSION),
+      env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_cleared', 'false'),
+    );
+  }
+  const results = await env.TG_GUARD_DB.batch(statements);
+  getConfigCache(env).at = 0;
+  return results.slice(0, rows.length).reduce((sum, r) => sum + Number(r.meta?.changes || 0), 0);
+}
 
 export async function getSettings(env, chatId = null) {
   const all = await getAllConfig(env);
@@ -118,7 +141,7 @@ export async function getSettings(env, chatId = null) {
   for (const key of Object.keys(DEFAULT_CONFIG)) {
     if (all[key] !== undefined) merged[key] = all[key];
   }
-  for (const key of ['captcha_mode', 'enable_qa', 'watch_hours', 'watch_block_links', 'bio_block_score', 'bio_review_score']) {
+  for (const key of ['geetest_enabled', 'enable_qa', 'watch_hours', 'watch_block_links', 'bio_block_score', 'bio_review_score']) {
     if (group[key] !== undefined) merged[key] = String(group[key]);
   }
   for (const [cfgKey, envKey] of Object.entries(ENV_MAP)) {
@@ -132,6 +155,9 @@ export async function getSettings(env, chatId = null) {
   merged.verifiedTtlDays = clampInt(all.verified_ttl_days ?? DEFAULT_CONFIG.verified_ttl_days, 7, 1, 3650);
   merged.watchBlockLinks = merged.watch_block_links !== 'false';
   merged.enableQa = merged.enable_qa === 'true';
+  merged.geetestEnabled = merged.geetest_enabled === 'true';
+  // 两个独立模块派生页面模式：默认只开题库；不再读取旧的循环 captcha_mode。
+  merged.captcha_mode = merged.geetestEnabled ? 'geetest' : 'off';
   merged.whitelistOnly = (group.whitelist_only ?? all.whitelist_only ?? 'false') === 'true';
   merged.whitelist = String(all.whitelist || '').split(',').map((s) => s.trim()).filter(Boolean);
   return merged;
@@ -369,7 +395,19 @@ export async function importQuestions(env, items) {
 }
 
 export async function clearQuestions(env) {
-  await env.TG_GUARD_DB.prepare('DELETE FROM guard_questions').run();
+  await env.TG_GUARD_DB.batch([
+    env.TG_GUARD_DB.prepare('DELETE FROM guard_questions'),
+    env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_cleared', 'true'),
+    env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_seeded', 'true'),
+    env.TG_GUARD_DB.prepare('INSERT OR REPLACE INTO guard_config(key,value) VALUES(?,?)').bind('questions_builtin_version', BUILTIN_SEED_VERSION),
+  ]);
+  getConfigCache(env).at = 0;
+}
+
+export async function restoreBuiltinQuestions(env) {
+  await ensureDatabase(env);
+  const added = await insertBuiltinBatch(env, true);
+  return { added, total: await questionCount(env) };
 }
 
 export async function getExpiredSessionsForUser(env, userId, chatId, limit = 5) {

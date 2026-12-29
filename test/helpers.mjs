@@ -59,8 +59,17 @@ export async function makeTelegramMock(t) {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, options = {}) => {
     const url = String(input);
-    if (url.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify')) {
-      return Response.json({ success: state.captchaSuccess, hostname: 'guard.example.workers.dev' });
+    if (url.startsWith('https://gcaptcha4.geetest.com/validate')) {
+      const u = new URL(url);
+      const params = Object.fromEntries(new URLSearchParams(String(options.body || '')));
+      const { createHmac } = await import('node:crypto');
+      const expectedSign = createHmac('sha256', 'gt-test-secret-key').update(params.lot_number || '').digest('hex');
+      const captchaId = u.searchParams.get('captcha_id');
+      const signOk = params.sign_token === expectedSign;
+      state.captchaRequests = state.captchaRequests || [];
+      state.captchaRequests.push({ url, captchaId, params, signOk });
+      const ok = state.captchaSuccess && signOk && captchaId === 'gt-test-id';
+      return Response.json({ status: ok ? 'success' : 'error', result: ok ? 'success' : 'fail', reason: state.captchaBypass ? 'bypass status' : undefined });
     }
     if (!url.startsWith('https://api.telegram.org/bot')) throw new Error(`Unexpected external fetch in test: ${url}`);
     const method = url.split('/').pop();
@@ -139,8 +148,8 @@ export async function makeEnv(t, { applyMigrationFirst = false } = {}) {
     ADMIN_API_KEY: 'test-admin-api-key-123456',
     SESSION_SECRET: 'test-session-secret-at-least-32-bytes-long',
     GUARD_TEST_FAST_TIMERS: '1',
-    TURNSTILE_SITE_KEY: 'test-site-key',
-    TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
+    GEETEST_ID: 'gt-test-id',
+    GEETEST_KEY: 'gt-test-secret-key',
   };
   await DB.ensureDatabase(env, true);
   return { env, d1, tg };
@@ -180,7 +189,7 @@ export async function joinAndPass(env, userId, chatId, origin = 'https://guard.e
   const row = await env.TG_GUARD_DB.prepare("SELECT * FROM guard_sessions WHERE user_id=? AND chat_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1").bind(String(userId), String(chatId)).first();
   if (!row) throw new Error('Expected verification session was not created');
   const token = await makeSessionToken(env, row);
-  const body = { token, initData: await createInitData(env.BOT_TOKEN, userId), a: row.expected_answer, t: 'turnstile-ok-token' };
+  const body = { token, initData: await createInitData(env.BOT_TOKEN, userId), a: row.expected_answer, t: '' };
   const response = await (await import('../src/index.js')).default.fetch(new Request(`${origin}/submit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), env, makeCtx());
   const data = await response.json();
   if (!data.ok) throw new Error(`Verification failed in helper: ${JSON.stringify(data)}`);

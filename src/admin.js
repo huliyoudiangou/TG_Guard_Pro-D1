@@ -32,8 +32,8 @@ async function buildMenu(env, menuId = 'p:home') {
     const pending = await DB.countCases(env);
     const qaCount = await DB.questionCount(env);
     const body = `<b>🛡 Telegram Guard Pro v10 控制台</b>\n\n` +
-      `验证方式：<b>${escapeHtml(settings.captcha_mode.toUpperCase())}</b>\n` +
-      `题库问答：<b>${settings.enableQa ? '开启' : '关闭'}</b>（${qaCount} 题）\n` +
+      `极验验证：<b>${settings.geetestEnabled ? '✅ 开启' : '🔴 关闭'}</b>\n` +
+      `题库问答：<b>${settings.enableQa ? '✅ 开启' : '关闭'}</b>（${qaCount} 题）\n` +
       `观察期：<b>${settings.watchHours}h</b> / 禁外链 ${settings.watchBlockLinks ? '✅' : '❌'}\n` +
       `简介阈值：复核 ≥${settings.bioReviewScore} / 封禁 ≥${settings.bioBlockScore}\n` +
       `授权群白名单限制：${settings.whitelistOnly ? '✅ 仅白名单群启用' : '关闭（所有群均保护）'}`;
@@ -59,27 +59,20 @@ async function buildMenu(env, menuId = 'p:home') {
 
   if (menuId === 'p:verify') {
     const s = await DB.getSettings(env, null);
+    const keyStatus = s.geetest_id && s.geetest_key ? '✅ 已配齐' : '⚠️ 未配齐（开启极验前必须先配置）';
     return {
-      body: `<b>⚙️ 验证与观察期</b>\n\n人机验证：<b>${escapeHtml(s.captcha_mode)}</b>\n题库问答：<b>${s.enableQa ? '开启' : '关闭'}</b>\n默认观察期：<b>${s.watchHours} 小时</b>\n观察期禁外链：<b>${s.watchBlockLinks ? '开启' : '关闭'}</b>`,
+      body: `<b>⚙️ 验证方式（极验 + 题库）</b>\n\n极验验证：<b>${s.geetestEnabled ? '✅ 开启' : '🔴 关闭'}</b>\n题库验证：<b>${s.enableQa ? '✅ 开启' : '🔴 关闭'}</b>（当前 ${await DB.questionCount(env)} 题）\n极验密钥：${keyStatus}\n\n支持三种组合：只开题库（默认）、只开极验、极验+题库。为保障入群安全，<b>禁止两个同时关闭</b>。\n\n默认观察期：${s.watchHours} 小时 / 观察期禁外链 ${s.watchBlockLinks ? '开' : '关'}`,
       keyboard: [
-        [{ text: '切换人机验证模式', callback_data: 'cfg:mode' }, { text: s.enableQa ? '关闭题库问答' : '开启题库问答', callback_data: 'cfg:qa' }],
+        [{ text: s.geetestEnabled ? '🔴 关闭极验' : '🟢 开启极验', callback_data: 'cfg:geetest' }, { text: s.enableQa ? '🔴 关闭题库' : '🟢 开启题库', callback_data: 'cfg:qa' }],
+        [{ text: '📝 设置极验 captcha_id', callback_data: 'cfg:key:geetest_id' }, { text: '🔑 设置极验 captcha_key', callback_data: 'cfg:key:geetest_key' }],
         [{ text: '修改观察期小时数', callback_data: 'cfg:watch' }, { text: s.watchBlockLinks ? '关闭观察期禁外链' : '开启观察期禁外链', callback_data: 'cfg:watch_links' }],
-        [{ text: '填写/修改验证码密钥', callback_data: 'cfg:keymenu' }],
         [{ text: '⬅️ 返回控制台', callback_data: 'p:home' }],
       ],
     };
   }
 
   if (menuId === 'cfg:keymenu') {
-    return {
-      body: '<b>验证码密钥（存 D1）</b>\n\n选择要设置的密钥。输入后机器人会尝试撤回含密钥的消息，不会返回首页。\n也可在 Worker Secrets 配置同名环境变量。',
-      keyboard: [
-        [{ text: 'Turnstile Site Key', callback_data: 'cfg:key:turnstile_site_key' }, { text: 'Turnstile Secret', callback_data: 'cfg:key:turnstile_secret_key' }],
-        [{ text: 'reCAPTCHA Site', callback_data: 'cfg:key:recaptcha_site_key' }, { text: 'reCAPTCHA Secret', callback_data: 'cfg:key:recaptcha_secret_key' }],
-        [{ text: '极验 ID', callback_data: 'cfg:key:geetest_id' }, { text: '极验 Key', callback_data: 'cfg:key:geetest_key' }],
-        [{ text: '⬅️ 返回验证设置', callback_data: 'p:verify' }],
-      ],
-    };
+    return buildMenu(env, 'p:verify');
   }
 
   if (menuId === 'p:cases') {
@@ -110,11 +103,16 @@ async function buildMenu(env, menuId = 'p:home') {
 
   if (menuId === 'p:qa') {
     const list = await DB.listQuestions(env, 5);
-    const sample = list.map((q) => `• ${escapeHtml(q.question)} → ${escapeHtml(q.answer)}`).join('\n');
+    const sample = list.map((q) => {
+      let title = q.question;
+      try { const obj = JSON.parse(q.question); if (obj.t === 'select') title = `${obj.q}（选择题）`; } catch {}
+      return `• ${escapeHtml(title)} → ${escapeHtml(q.answer)}`;
+    }).join('\n');
     return {
-      body: `<b>📚 题库管理</b>\n\n当前共 <b>${await DB.questionCount(env)}</b> 题。随机示例：\n${sample}`,
+      body: `<b>📚 题库管理</b>\n\n当前共 <b>${await DB.questionCount(env)}</b> 题（内置标准题库为 50 题，可叠加自定义题）。\n随机示例：\n${sample}`,
       keyboard: [
         [{ text: '📥 导入题库 JSON', callback_data: 'cfg:import_qa' }, { text: '🗑 清空题库', callback_data: 'cfg:clear_qa' }],
+        [{ text: '🔧 一键补齐 / 恢复内置 50 题', callback_data: 'cfg:restore_qa' }],
         [{ text: '⬅️ 返回控制台', callback_data: 'p:home' }],
       ],
     };
@@ -218,7 +216,11 @@ export async function handlePrivateMessage(env, origin, msg) {
     }
     if (cmd === 'clear_qa') {
       await DB.clearQuestions(env);
-      return renderMenu(env, cid, 'p:qa', null, '✅ 题库已清空');
+      return renderMenu(env, cid, 'p:qa', null, '✅ 题库已清空（不会自动重灌，可点「一键补齐/恢复内置 50 题」恢复）');
+    }
+    if (cmd === 'restore_qa') {
+      const r = await DB.restoreBuiltinQuestions(env);
+      return renderMenu(env, cid, 'p:qa', null, `✅ 已补齐内置题：本次新增 ${r.added} 题，当前共 ${r.total} 题`);
     }
     if (cmd === 'bio_add' || cmd === 'spam_add') {
       const item = parseRuleInput(arg);
@@ -246,8 +248,8 @@ export async function handlePrivateMessage(env, origin, msg) {
     if (cmd === 'key') {
       const parts = arg.split(/\s+/);
       const key = String(parts.shift() || '').toLowerCase();
-      const allowed = ['turnstile_site_key', 'turnstile_secret_key', 'recaptcha_site_key', 'recaptcha_secret_key', 'geetest_id', 'geetest_key'];
-      if (!allowed.includes(key) || !parts.length) throw new Error('用法：/key turnstile_site_key 你的值');
+      const allowed = ['geetest_id', 'geetest_key'];
+      if (!allowed.includes(key) || !parts.length) throw new Error('用法：/key geetest_id 你的captcha_id 或 /key geetest_key 你的captcha_key');
       await tgCall(env, 'deleteMessage', { chat_id: cid, message_id: msg.message_id }, { retries: 1 }).catch(() => {});
       await DB.setConfig(env, key, parts.join(' '));
       return renderMenu(env, cid, 'cfg:keymenu', null, `✅ ${key} 已保存`);
@@ -256,7 +258,7 @@ export async function handlePrivateMessage(env, origin, msg) {
     await DB.addLog(env, 'admin_command_error', { userId: uid, reason: err.message });
     return sendMessage(env, cid, `❌ ${escapeHtml(err.message)}`);
   }
-  return sendMessage(env, cid, '可用命令：/start、/doctor、/setup、/import_qa、/clear_qa、/bio_add 30|词1+词2、/bio_threshold 80 30、/watch 24、/key <key> <value>、/cancel');
+  return sendMessage(env, cid, '可用命令：/start、/doctor、/setup、/import_qa、/clear_qa、/restore_qa、/bio_add 30|词1+词2、/bio_threshold 80 30、/watch 24、/key geetest_id|geetest_key <值>、/cancel');
 }
 
 async function downloadText(env, doc) {
@@ -387,8 +389,42 @@ export async function handleCallback(env, origin, cb) {
 
   if (!d.startsWith('p:') && !d.startsWith('cfg:') && !d.startsWith('delrule:') && !d.startsWith('case:')) return;
   if (!isPrimaryAdmin(env, uid)) return answer('无权限：仅主管理员可修改全局配置', true);
-  await answer();
   await DB.delState(env, uid);
+
+  // 两个独立开关：禁止双关；开启极验前必须先配齐 captcha_id 与 captcha_key。
+  if (d === 'cfg:geetest') {
+    const s = await DB.getSettings(env, null);
+    if (s.geetestEnabled) {
+      if (!s.enableQa) {
+        await answer('题库和极验不能同时关闭', true);
+        return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 禁止两个同时关闭：请先开启题库，再关闭极验。');
+      }
+      await DB.setConfig(env, 'geetest_enabled', 'false');
+      await DB.setConfig(env, 'captcha_mode', 'off');
+      await answer();
+      return renderMenu(env, chatId, 'p:verify', messageId, '✅ 已关闭极验，当前为「只开题库」模式');
+    }
+    if (!s.geetest_id || !s.geetest_key) {
+      await answer('请先配置极验 captcha_id 和 captcha_key', true);
+      return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 极验密钥未配齐，未开启极验。请先点击下方两个密钥按钮分别填入 captcha_id 和 captcha_key（也可配置 GEETEST_ID / GEETEST_KEY Secrets）。');
+    }
+    await DB.setConfig(env, 'geetest_enabled', 'true');
+    await DB.setConfig(env, 'captcha_mode', 'geetest');
+    await answer();
+    return renderMenu(env, chatId, 'p:verify', messageId, s.enableQa ? '✅ 已开启极验，当前为「极验 + 题库」双验证' : '✅ 已开启极验，当前为「只开极验」模式');
+  }
+  if (d === 'cfg:qa') {
+    const s = await DB.getSettings(env, null);
+    if (s.enableQa && !s.geetestEnabled) {
+      await answer('题库和极验不能同时关闭', true);
+      return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 题库和极验不能同时关闭：请先配置并开启极验，再关闭题库。');
+    }
+    await DB.setConfig(env, 'enable_qa', s.enableQa ? 'false' : 'true');
+    await answer();
+    return renderMenu(env, chatId, 'p:verify', messageId, `✅ 题库验证已${s.enableQa ? '关闭' : '开启'}`);
+  }
+
+  await answer();
 
   try {
     if (d === 'p:home' || d === 'refresh') return renderMenu(env, chatId, 'p:home', messageId);
@@ -400,18 +436,7 @@ export async function handleCallback(env, origin, cb) {
       await DB.setConfig(env, cfgKey, JSON.stringify(list));
       return renderMenu(env, chatId, kind === 'b' ? 'p:bio' : 'p:spam', messageId, '✅ 已删除该条规则');
     }
-    if (d === 'cfg:mode') {
-      const s = await DB.getSettings(env, null);
-      const order = ['off', 'turnstile', 'recaptcha', 'geetest'];
-      const next = order[(order.indexOf(s.captcha_mode) + 1) % order.length];
-      await DB.setConfig(env, 'captcha_mode', next);
-      return renderMenu(env, chatId, 'p:verify', messageId, `✅ 人机验证已切换为 ${next.toUpperCase()}`);
-    }
-    if (d === 'cfg:qa') {
-      const s = await DB.getSettings(env, null);
-      await DB.setConfig(env, 'enable_qa', s.enableQa ? 'false' : 'true');
-      return renderMenu(env, chatId, 'p:verify', messageId, `✅ 题库问答已${s.enableQa ? '关闭' : '开启'}`);
-    }
+
     if (d === 'cfg:watch_links') {
       const s = await DB.getSettings(env, null);
       await DB.setConfig(env, 'watch_block_links', s.watchBlockLinks ? 'false' : 'true');
@@ -428,7 +453,9 @@ export async function handleCallback(env, origin, cb) {
     }
     if (d.startsWith('cfg:key:')) {
       const key = d.slice('cfg:key:'.length);
-      return beginInput(env, uid, chatId, messageId, { type: 'set_key', key }, `请直接回复新密钥值（<code>${escapeHtml(key)}</code>）。`, 'cfg:keymenu');
+      if (!['geetest_id', 'geetest_key'].includes(key)) return;
+      const label = key === 'geetest_id' ? '极验 captcha_id（验证 ID）' : '极验 captcha_key（验证私钥，发送后会尝试撤回消息）';
+      return beginInput(env, uid, chatId, messageId, { type: 'set_key', key }, `请直接回复${label}：`, 'p:verify');
     }
     if (d === 'cfg:add_w' || d === 'cfg:del_w') {
       return beginInput(env, uid, chatId, messageId, { type: d === 'cfg:add_w' ? 'add_w' : 'del_w' }, '请输入群数字 ID（如 -1001234567890）：', 'p:wl');
@@ -439,7 +466,11 @@ export async function handleCallback(env, origin, cb) {
     if (d === 'cfg:clear_qa') return renderMenu(env, chatId, 'cfg:clear_qa_confirm', messageId);
     if (d === 'cfg:clear_qa_yes') {
       await DB.clearQuestions(env);
-      return renderMenu(env, chatId, 'p:qa', messageId, '✅ 题库已清空');
+      return renderMenu(env, chatId, 'p:qa', messageId, '✅ 题库已清空（不会自动重灌，可随时点击补齐按钮恢复）');
+    }
+    if (d === 'cfg:restore_qa') {
+      const r = await DB.restoreBuiltinQuestions(env);
+      return renderMenu(env, chatId, 'p:qa', messageId, `✅ 内置题库已检查补齐：本次新增 ${r.added} 题，当前共 ${r.total} 题`);
     }
     if (d === 'cfg:wl_mode') {
       const s = await DB.getSettings(env, null);

@@ -135,16 +135,27 @@ export async function startVerification(env, user, chatId, origin) {
   if (existing) return existing;
 
   const settings = await DB.getSettings(env, chatId);
-  let question = { t: 'text', q: settings.question || '1+1=?' };
-  let answer = settings.answer || '2';
+  if (!settings.enableQa && !settings.geetestEnabled) {
+    await DB.addLog(env, 'verify_config_disabled', { chatId, reason: '题库与极验均未开启，拒绝放行未验证用户' });
+    return null;
+  }
+  let question = { t: 'none', q: '' };
+  let answer = '';
   if (settings.enableQa) {
     const randomQ = await DB.randomQuestion(env);
-    if (randomQ) {
-      if (randomQ.question.trim().startsWith('{')) {
-        try { question = JSON.parse(randomQ.question); } catch { question = { t: 'text', q: randomQ.question }; }
-      } else question = { t: 'text', q: randomQ.question };
-      answer = randomQ.answer;
+    if (!randomQ) {
+      // 题库被清空时不使用固定 1+1 或默认答案 2 兜底；保持禁言并限频提醒管理员补题。
+      await DB.addLog(env, 'question_bank_empty', { userId: user.id, chatId, reason: '题库为空，保持禁言并拒绝发题' });
+      if (await DB.checkRateLimit(env, `emptyqa:${chatId}`, 1, 10 * 60 * 1000)) {
+        await sendMessage(env, chatId, '⚠️ 题库当前为空，该成员已保持禁言且不会发放固定题。请管理员在私聊面板「题库管理」中导入题目或一键恢复内置 50 题。').catch(() => {});
+        await notifyPrimaryAdmins(env, `⚠️ 群 <code>${escapeHtml(chatId)}</code> 题库已空，请尽快补充题库或恢复内置 50 题。`);
+      }
+      return null;
     }
+    if (randomQ.question.trim().startsWith('{')) {
+      try { question = JSON.parse(randomQ.question); } catch { question = { t: 'text', q: randomQ.question }; }
+    } else question = { t: 'text', q: randomQ.question };
+    answer = randomQ.answer;
     if (question.t === 'select' && Array.isArray(question.o)) {
       question = { ...question, o: [...question.o] };
       for (let i = question.o.length - 1; i > 0; i--) {
@@ -152,9 +163,6 @@ export async function startVerification(env, user, chatId, origin) {
         [question.o[i], question.o[j]] = [question.o[j], question.o[i]];
       }
     }
-  } else {
-    question = { t: 'none', q: '' };
-    answer = '';
   }
 
   const id = randomToken(18);

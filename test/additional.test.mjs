@@ -35,25 +35,32 @@ test('两个并发提交同一验证会话只能有一个成功', async (t) => {
   assert.ok(await DB.getMember(env, uid, chatId));
 });
 
-test('Turnstile 开启且配置密钥后正常校验 siteverify 与 hostname，成功后一次性放行', async (t) => {
+test('极验开启且配置密钥后按极验 4 规范服务端二次校验（带 captcha_id 查询参数和 HMAC 签名），成功后一次性放行', async (t) => {
   const { env, tg } = await makeEnv(t);
-  await DB.setConfig(env, 'captcha_mode', 'turnstile');
+  await DB.setConfig(env, 'geetest_enabled', 'true');
   const uid = 9201, chatId = -10082;
   await groupUpdate(env, { update_id: 1, message: { message_id: 1, chat: { id: chatId, type: 'supergroup' }, new_chat_members: [{ id: uid, first_name: 'A' }] } });
   const row = await DB.findActiveSession(env, uid, chatId);
   const token = await makeSessionToken(env, row);
   const initData = await createInitData(env.BOT_TOKEN, uid);
+  const gtToken = JSON.stringify({ lot_number: 'lot_123456', captcha_output: 'output_1', pass_token: 'pass_1', gen_time: String(Date.now()) });
 
   tg.captchaSuccess = false;
-  const bad = await worker.fetch(new Request(`${origin}/submit`, { method: 'POST', body: JSON.stringify({ token, initData, a: row.expected_answer, t: 'bad' }) }), env, makeCtx());
-  assert.equal((await bad.json()).ok, false);
+  const bad = await worker.fetch(new Request(`${origin}/submit`, { method: 'POST', body: JSON.stringify({ token, initData, a: row.expected_answer, t: gtToken }) }), env, makeCtx());
+  const badData = await bad.json();
+  assert.equal(badData.ok, false);
+  assert.equal(badData.resetCaptcha, true);
   assert.equal((await DB.getSession(env, row.id)).consumed_at, 0);
 
   tg.captchaSuccess = true;
   const ctx = makeCtx();
-  const good = await worker.fetch(new Request(`${origin}/submit`, { method: 'POST', body: JSON.stringify({ token, initData, a: row.expected_answer, t: 'good' }) }), env, ctx);
+  const good = await worker.fetch(new Request(`${origin}/submit`, { method: 'POST', body: JSON.stringify({ token, initData, a: row.expected_answer, t: gtToken }) }), env, ctx);
   assert.equal((await good.json()).ok, true);
   await ctx.flush();
+  const lastReq = tg.captchaRequests.at(-1);
+  assert.equal(lastReq.captchaId, 'gt-test-id');
+  assert.equal(lastReq.signOk, true);
+  assert.equal(lastReq.params.lot_number, 'lot_123456');
 });
 
 test('题库选择题支持字母答案映射、选项乱序会话一致与重复导入去重', async (t) => {

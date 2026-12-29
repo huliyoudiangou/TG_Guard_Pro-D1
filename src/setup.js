@@ -19,7 +19,7 @@ export async function healthReport(env) {
     } catch { checks.dbReady = false; }
   }
   const ok = Object.values(checks).every(Boolean);
-  return { ok, version: '10.1.0', checks, status: ok ? 'ready' : 'needs_setup' };
+  return { ok, version: '10.2.0', checks, status: ok ? 'ready' : 'needs_setup' };
 }
 
 export async function runSetup(env, publicUrl) {
@@ -40,6 +40,7 @@ export async function runSetup(env, publicUrl) {
         { command: 'setup', description: '初始化 / 修复 Webhook' },
         { command: 'import_qa', description: '导入题库 JSON' },
         { command: 'clear_qa', description: '清空题库' },
+        { command: 'restore_qa', description: '补齐内置 50 题' },
       ],
     }).catch(() => {});
   }

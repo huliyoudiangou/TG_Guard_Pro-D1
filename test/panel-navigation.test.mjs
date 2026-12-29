@@ -24,21 +24,45 @@ test('后台子菜单原地编辑同一条消息；连续开关/输入完成后�
     return tg.edited.at(-1);
   };
 
-  // 进入验证子菜单（原地编辑，不发新主页）
+  // 进入验证子菜单（原地编辑，不发新主页）；默认只开题库且已有 50 道内置题
   let m = await tap('p:verify');
   assert.equal(m.message_id, panel.message_id);
-  assert.ok(m.text.includes('验证与观察期'));
+  assert.ok(m.text.includes('验证方式（极验 + 题库）'));
+  assert.ok(m.text.includes('当前 50 题'));
 
+  // 题库单独开启时禁止关闭题库（防双关）
   const sentCountBeforeToggle = tg.sent.length;
   m = await tap('cfg:qa');
-  assert.equal(m.message_id, panel.message_id);
-  assert.ok(m.text.includes('题库问答：<b>关闭</b>'));
+  assert.equal((await DB.getSettings(env, null)).enableQa, true);
+  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
   assert.equal(tg.sent.length, sentCountBeforeToggle, '开关切换不额外发送主页消息');
-  assert.ok(m.reply_markup.inline_keyboard.some((row) => row.some((b) => b.callback_data === 'p:verify' || b.text.includes('人机验证'))));
 
-  m = await tap('cfg:mode');
-  assert.ok(m.text.includes('turnstile'));
-  assert.ok(!m.text.includes('控制台'), '切换验证模式后仍停留在验证设置');
+  // 清空密钥后点开启极验会被拦截；填入密钥后可开启双验证
+  env.GEETEST_ID = ''; env.GEETEST_KEY = '';
+  await DB.setConfig(env, 'geetest_id', ''); await DB.setConfig(env, 'geetest_key', '');
+  m = await tap('cfg:geetest');
+  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
+  assert.ok(m.text.includes('极验密钥未配齐'));
+
+  await tap('cfg:key:geetest_id');
+  await reply('gt-my-id');
+  await tap('cfg:key:geetest_key');
+  await reply('gt-my-key');
+  m = await tap('cfg:geetest');
+  assert.equal((await DB.getSettings(env, null)).geetestEnabled, true);
+  assert.ok(m.text.includes('极验 + 题库'));
+
+  // 关闭题库后成为只开极验，此时禁止再关闭极验
+  await tap('cfg:qa');
+  assert.equal((await DB.getSettings(env, null)).enableQa, false);
+  await tap('cfg:geetest');
+  assert.equal((await DB.getSettings(env, null)).geetestEnabled, true);
+  // 重新打开题库并关闭极验，回到默认只开题库
+  await tap('cfg:qa');
+  m = await tap('cfg:geetest');
+  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
+  assert.equal((await DB.getSettings(env, null)).enableQa, true);
+  assert.ok(m.text.includes('只开题库') && !m.text.includes('控制台'));
 
   // 修改观察期：错误输入保留状态，正确输入回到 p:verify
   m = await tap('cfg:watch');
@@ -47,7 +71,7 @@ test('后台子菜单原地编辑同一条消息；连续开关/输入完成后�
   assert.ok(m.text.includes('输入有误'));
   assert.ok(await DB.getState(env, 1), '错误后输入状态保留');
   m = await reply('12');
-  assert.ok(m.text.includes('观察期已设为 12 小时') && m.text.includes('验证与观察期'));
+  assert.ok(m.text.includes('观察期已设为 12 小时') && m.text.includes('验证方式（极验 + 题库）'));
   assert.ok(!m.text.includes('控制台'), '表单完成后返回验证子菜单而非主页');
   assert.equal((await DB.getSettings(env, null)).watchHours, 12);
 

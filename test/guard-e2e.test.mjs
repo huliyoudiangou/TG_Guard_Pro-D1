@@ -111,11 +111,13 @@ test('验证必须本人 initData + 正确答案 + 一次性会话；缺密钥 f
   await sendUpdate(env, { update_id: 2, message: { message_id: 12, chat: { id: chatB, type: 'supergroup' }, new_chat_members: [{ id: userA, first_name: 'A' }] } });
   assert.ok(await DB.findActiveSession(env, userA, chatB), '另一群必须独立验证');
 
-  // 开启 Turnstile 但删掉密钥：即使答案对也不能放行
+  // 开启极验但删掉密钥：即使答案对也不能放行
   const rowB = await DB.findActiveSession(env, userA, chatB);
-  await DB.setConfig(env, 'captcha_mode', 'turnstile');
-  await DB.setConfig(env, 'turnstile_secret_key', '');
-  env.TURNSTILE_SECRET_KEY = '';
+  await DB.setConfig(env, 'geetest_enabled', 'true');
+  await DB.setConfig(env, 'geetest_id', '');
+  await DB.setConfig(env, 'geetest_key', '');
+  env.GEETEST_ID = '';
+  env.GEETEST_KEY = '';
   const failClosed = await handleVerifySubmit(new Request(`${origin}/submit`, { method: 'POST', body: JSON.stringify({ token: await makeSessionToken(env, rowB), initData: await createInitData(env.BOT_TOKEN, userA), a: rowB.expected_answer, t: 'x' }) }), env, makeCtx());
   const failData = await failClosed.json();
   assert.equal(failData.ok, false);

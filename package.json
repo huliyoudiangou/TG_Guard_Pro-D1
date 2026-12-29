@@ -1,6 +1,6 @@
 {
   "name": "tg-guard-pro-d1",
-  "version": "10.1.0",
+  "version": "10.2.0",
   "private": true,
   "type": "module",
   "description": "Telegram Guard Pro — Cloudflare Workers + D1 入群验证与简介风控",

@@ -133,15 +133,15 @@ test('Cron 简介复查尊重群级白名单关闭；封禁失败采用约 1 小
   assert.ok(Date.now() - Number(row2.bio_checked_at) > 22.9 * 3600 * 1000);
 });
 
-test('Turnstile hostname 不属于当前域名时拒绝；并发题库导入靠唯一索引不重复', async (t) => {
-  const { env } = await makeEnv(t);
-  // 临时替换外部 siteverify 响应模拟错误 hostname
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = async () => Response.json({ success: true, hostname: 'evil-attacker.example' });
-  try {
-    const r = await verifyCaptcha('turnstile', 'tok', { turnstile_secret_key: 'secret', expected_hostnames: ['guard.example.workers.dev'] }, '1.1.1.1');
-    assert.equal(r.ok, false);
-  } finally { globalThis.fetch = origFetch; }
+test('极验缺密钥、伪造签名或 bypass status 均 fail-closed；并发题库导入靠唯一索引不重复', async (t) => {
+  const { env, tg } = await makeEnv(t);
+  const token = JSON.stringify({ lot_number: 'lot_verify_1', captcha_output: 'o', pass_token: 'p', gen_time: String(Date.now()) });
+  assert.equal((await verifyCaptcha('geetest', token, { geetest_id: '', geetest_key: '' })).ok, false);
+  assert.equal((await verifyCaptcha('geetest', token, { geetest_id: 'gt-test-id', geetest_key: 'wrong-secret' })).ok, false);
+  assert.equal((await verifyCaptcha('geetest', token, { geetest_id: 'gt-test-id', geetest_key: 'gt-test-secret-key' })).ok, true);
+  tg.captchaBypass = true;
+  assert.equal((await verifyCaptcha('geetest', token, { geetest_id: 'gt-test-id', geetest_key: 'gt-test-secret-key' })).ok, false);
+  tg.captchaBypass = false;
 
   const item = { q: '并发唯一题测试 987?', a: '1' };
   const [a, b] = await Promise.all([DB.importQuestions(env, [item]), DB.importQuestions(env, [item])]);
