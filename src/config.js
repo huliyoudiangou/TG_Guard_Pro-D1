@@ -1,4 +1,4 @@
-export const VERSION = '10.0.3';
+export const VERSION = '10.1.0';
 
 export const FULL_RESTRICTIONS = {
   can_send_messages: false,

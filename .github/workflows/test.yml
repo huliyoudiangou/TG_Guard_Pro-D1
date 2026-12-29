@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -27,6 +31,10 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Test remote Bash installer from GitHub ZIP (prepare only)
+        if: github.event_name == 'push' && runner.os != 'Windows'
+        run: bash scripts/install.sh --repository "${{ github.repository }}" --branch main --install-dir ".wrangler/remote-smoke" --prepare-only
 
       - name: Build worker bundle
         run: npm run build

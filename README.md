@@ -11,7 +11,7 @@
 
 **基于 Cloudflare Workers + D1 · 简介组合计分风控 · 昵称防曝光 · 24h 新手观察期 · 私聊面板管理**
 
-[一键安装](#30-秒一键安装windows) · [功能介绍](#功能特点) · [使用说明](#部署后准备) · [许可证](#许可证)
+[一键安装](#30-秒一键安装跨平台) · [更新与重配](#更新与重新配置) · [功能介绍](#功能特点) · [使用说明](#部署后准备) · [许可证](#许可证)
 
 </div>
 
@@ -21,7 +21,7 @@
 
 Telegram Guard Pro 是一个部署在 **Cloudflare Workers + D1** 上的 Telegram 入群验证与反广告机器人。
 
-很多人机验证机器人只检查用户能否答对验证码，但广告账号可以找人代过验证、通过换简介绕过初次检查，甚至一句话不说——**昵称和个人简介本身就是广告**。Guard Pro 在验证之外增加了简介预审、二次复查、昵称防曝光提示、新手观察期和人工复核流程，并提供 Windows 一键安装与免提问快速更新。
+很多人机验证机器人只检查用户能否答对验证码，但广告账号可以找人代过验证、通过换简介绕过初次检查，甚至一句话不说——**昵称和个人简介本身就是广告**。Guard Pro 在验证之外增加了简介预审、二次复查、昵称防曝光提示、新手观察期和人工复核流程，并提供 Windows、macOS、Linux 一键安装与免提问快速更新。
 
 ## 功能特点
 
@@ -49,15 +49,19 @@ flowchart LR
 
 ---
 
-## 30 秒一键安装（Windows）
+## 30 秒一键安装（跨平台）
 
 ### 前置条件
 
-- Windows 10/11
+- **Windows 10/11、macOS（Intel / Apple Silicon 均可）或 Linux**（Ubuntu / Debian 等）
 - 已安装 **Node.js 20 或更高版本**（推荐 22 / 24 LTS）
-- 可登录的 Cloudflare 账号（脚本通过本地浏览器 OAuth 登录，无需手动创建 API Token）
+  - Mac 可直接从 [Node.js 官网](https://nodejs.org/zh-cn/download) 下载安装 `.pkg`（装完重新打开一次终端）；macOS 自带 `curl` 和 `unzip`。
+  - Linux 需有 `curl` 和 `unzip`（Debian/Ubuntu 可执行 `sudo apt install -y curl unzip`）。
+- 可登录的 Cloudflare 账号（脚本通过浏览器 OAuth 登录，无需手动创建 API Token）
 
-### 一行命令安装
+> **请勿使用 `sudo` 运行安装脚本**：否则 Cloudflare 登录缓存和安装目录会写到 root 的目录下，后续普通用户更新会很麻烦。
+
+### Windows：PowerShell 一行命令
 
 打开 **PowerShell**，复制下面这一整行并回车：
 
@@ -65,31 +69,85 @@ flowchart LR
 $f="$env:TEMP\tg-guard-install.ps1";curl.exe -L --fail -sS -H "Accept: application/vnd.github.raw" -H "User-Agent: tg-guard-installer" "https://api.github.com/repos/huliyoudiangou/TG_Guard_Pro-D1/contents/scripts/install.ps1" -o $f;powershell -NoProfile -ExecutionPolicy Bypass -File $f -Repository "huliyoudiangou/TG_Guard_Pro-D1"
 ```
 
-整个过程中你只需：
+### macOS / Linux：终端一行命令
 
-1. 在浏览器弹出的 Cloudflare 授权页点击 **Allow（允许）**；
+打开 macOS **终端（Terminal）**（或 Linux 终端，默认 zsh/bash 均可），复制下面这一整行并回车：
+
+```bash
+( tmp=$(mktemp -d) || exit 1; curl -fL --retry 3 -sS -H "Accept: application/vnd.github.raw" -H "User-Agent: tg-guard-installer" "https://api.github.com/repos/huliyoudiangou/TG_Guard_Pro-D1/contents/scripts/install.sh" -o "$tmp/install.sh" && bash "$tmp/install.sh" --repository "huliyoudiangou/TG_Guard_Pro-D1"; code=$?; rm -rf "$tmp"; exit $code )
+```
+
+如果终端需要代理才能访问 GitHub 或 Telegram，可先执行（端口按你本机代理软件修改）：
+
+```bash
+export HTTPS_PROXY="http://127.0.0.1:7890"
+export HTTP_PROXY="http://127.0.0.1:7890"
+```
+
+Mac 上如果开启了系统网络代理但没有设置环境变量，`install.sh` 也会尝试读取 `scutil --proxy` 的系统代理设置并传给 Wrangler 和 `curl`。
+
+### 安装时你只需做什么？
+
+两个平台完全一样，只需两步：
+
+1. 浏览器自动弹出 Cloudflare 授权页时点击 **Allow（允许）**；Mac 如果终端没有自动打开网页，终端会打印一个链接，复制到浏览器打开即可。
 2. 在终端粘贴 BotFather 的 `BOT_TOKEN` 和你的 Telegram 数字 `ADMIN_ID`（其余直接回车用默认值）。
 
 脚本会自动完成：
 
-1. 下载代码到持久目录 `$HOME\TG_Guard_Pro`（如 `C:\Users\你的用户名\TG_Guard_Pro`）并安装依赖；
-2. 自动识别环境变量代理或 Windows 系统代理，并传给 Wrangler 与 `curl.exe`；
-3. 检查/完成 Cloudflare OAuth 登录；
-4. 创建或复用 D1 数据库（默认 `tg-guard-db`），通过 `d1 list --json` 回查真实 UUID 并写入本地配置；
-5. 执行远程 D1 migrations，初始化默认规则、配置和 20 道内置问答题；
-6. 自动生成 `SESSION_SECRET`（会话签名与 Webhook 密钥派生根）和 `ADMIN_API_KEY`（保护云端初始化接口）；
-7. 使用 `wrangler deploy --secrets-file` 一次性原子发布代码与 Secrets；
-8. 调用受保护的 `/api/setup` 绑定 `https://你的域名/webhook`、注册管理员命令菜单并检查 `getMe`；
-9. 检查 `/healthz` 状态并打印机器人链接。
+1. 下载代码到持久目录（Windows：`$HOME\TG_Guard_Pro`；macOS / Linux：`~/TG_Guard_Pro`）并安装依赖；
+2. 检查/完成 Cloudflare OAuth 登录；
+3. 创建或复用 D1 数据库（默认 `tg-guard-db`），通过 `d1 list --json` 回查真实 UUID 并写入本地配置；
+4. 执行远程 D1 migrations，初始化默认规则、配置和 20 道内置问答题；
+5. 自动生成 `SESSION_SECRET`（会话签名与 Webhook 密钥派生根）和 `ADMIN_API_KEY`（保护云端初始化接口）；
+6. 使用 `wrangler deploy --secrets-file` 一次性原子发布代码与 Secrets；
+7. 调用受保护的 `/api/setup` 绑定 `https://你的域名/webhook`、注册管理员命令菜单并检查 `getMe`；
+8. 检查 `/healthz` 状态并打印机器人链接。
 
-本地配置保存在安装目录的 `.dev.vars`（已在 `.gitignore` 中排除），请妥善保管，不要公开分享。
+本地配置保存在安装目录的 `.dev.vars`（权限设为仅当前用户可读写，且已加入 `.gitignore`），请妥善保管，不要公开分享。
 
 如果你已经克隆了源码，也可以在项目目录直接运行：
 
-```powershell
+```bash
 git clone https://github.com/huliyoudiangou/TG_Guard_Pro-D1.git
 cd TG_Guard_Pro-D1
 npm run setup
+```
+
+## 更新与重新配置
+
+### 快速更新代码（免提问）
+
+- **Windows PowerShell**：
+  ```powershell
+  cd $HOME\TG_Guard_Pro
+  npm run deploy:quick
+  ```
+- **macOS / Linux 终端**：
+  ```bash
+  cd ~/TG_Guard_Pro
+  npm run deploy:quick
+  ```
+
+也可以**直接重跑首次那条一键安装命令**：只要上次初始化（含 Webhook 绑定）成功完成且本地已有真实 `database_id`，脚本会自动进入快速更新；只更新代码、跑必要的数据库迁移和检查 `/healthz`，不重问 Token、不改动线上 Secrets 或 Webhook。
+
+### 重新配置 Token、管理员或 Worker/D1 名称
+
+在持久安装目录运行完整向导（会重新询问参数，已保存的值可回车保留）：
+
+```bash
+npm run setup -- --fresh
+```
+
+常用参数：
+
+```bash
+# 指定 Worker 名、D1 名或自定义域名
+node scripts/setup-local.mjs --worker-name my-guard --db-name my-guard-db
+node scripts/setup-local.mjs --url https://guard.example.com
+
+# 非交互方式（适合服务器或脚本环境）
+BOT_TOKEN="123456:你的Token" ADMIN_ID="123456789" node scripts/setup-local.mjs
 ```
 
 ---
@@ -355,8 +413,9 @@ npm run setup
 │   └── setup.js       # 健康检查与云端初始化自检
 ├── migrations/        # D1 版本化 SQL 迁移
 ├── scripts/
-│   ├── install.ps1    # 本机或 GitHub 一键安装与配置保留
-│   ├── setup-local.mjs# OAuth、D1、原子 Secrets 部署与快速更新
+│   ├── install.ps1    # Windows PowerShell 一键安装与配置保留
+│   ├── install.sh     # macOS / Linux Bash 一键安装与配置保留
+│   ├── setup-local.mjs# 跨平台 OAuth、D1、原子 Secrets 部署与快速更新
 │   ├── http-util.mjs  # 系统代理解析与 curl 封装
 │   └── build.mjs      # 打包单文件 dist/worker.js
 └── test/              # 基于 Node SQLite 与模拟 Telegram API 的测试
@@ -373,7 +432,7 @@ npm run build
 npx wrangler deploy --dry-run
 ```
 
-测试不需要真实 Telegram 或 Cloudflare 账号，覆盖简介计分与归一化、昵称隐私保护、会话并发重放、本人身份绑定、验证码失败策略、24h 观察期、超时封禁重试、后台原地导航、权限豁免与安装脚本编码等场景。
+测试不需要真实 Telegram 或 Cloudflare 账号，覆盖简介计分与归一化、昵称隐私保护、会话并发重放、本人身份绑定、验证码失败策略、24h 观察期、超时封禁重试、后台原地导航、权限豁免与双平台安装脚本等场景。GitHub Actions 在 **Ubuntu、macOS、Windows** 三个系统上并行执行测试与构建检查。
 
 ## 使用注意事项
 
