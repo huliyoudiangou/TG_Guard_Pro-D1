@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for cmd in node npm curl unzip; do
+for cmd in node npm; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required command: $cmd" >&2
     if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -91,6 +91,12 @@ if [[ -z "$SOURCE_DIR" && -n "$SCRIPT_SOURCE_DIR" ]]; then
 fi
 
 if [[ -z "$SOURCE_DIR" ]]; then
+  for cmd in curl unzip; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      echo "Remote download requires '$cmd'. Please install it first (on Debian/Ubuntu: sudo apt install -y curl unzip)." >&2
+      exit 1
+    fi
+  done
   if [[ ! "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
     echo "Remote install requires --repository '<GitHub user>/<repo>' (or env TG_GUARD_REPO)." >&2
     exit 1
