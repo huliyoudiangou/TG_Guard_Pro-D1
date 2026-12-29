@@ -68,6 +68,7 @@ async function buildMenu(env, menuId = 'p:home') {
         [{ text: `${s.captchaProvider === 'geetest' ? '✅ ' : ''}极验 4 ${stateIcon('geetest')}`, callback_data: 'cfg:provider:geetest' }, { text: `${s.captchaProvider === 'turnstile' ? '✅ ' : ''}CF Turnstile ${stateIcon('turnstile')}`, callback_data: 'cfg:provider:turnstile' }],
         [{ text: `${s.captchaProvider === 'recaptcha' ? '✅ ' : ''}Google reCAPTCHA v2 ${stateIcon('recaptcha')}`, callback_data: 'cfg:provider:recaptcha' }],
         [{ text: `📝 设置 ${cur.shortLabel} ${cur.publicLabel}`, callback_data: `cfg:key:${cur.publicField}` }, { text: `🔑 设置 ${cur.shortLabel} ${cur.secretLabel}`, callback_data: `cfg:key:${cur.secretField}` }],
+        [{ text: '🗝 管理全部平台密钥（提前配置备用平台）', callback_data: 'cfg:keymenu' }],
         [{ text: '修改观察期小时数', callback_data: 'cfg:watch' }, { text: s.watchBlockLinks ? '关闭观察期禁外链' : '开启观察期禁外链', callback_data: 'cfg:watch_links' }],
         [{ text: '⬅️ 返回控制台', callback_data: 'p:home' }],
       ],
@@ -75,7 +76,19 @@ async function buildMenu(env, menuId = 'p:home') {
   }
 
   if (menuId === 'cfg:keymenu') {
-    return buildMenu(env, 'p:verify');
+    const s = await DB.getSettings(env, null);
+    const rows = [];
+    for (const pid of ['geetest', 'turnstile', 'recaptcha']) {
+      const k = providerKeys(s, pid);
+      const icon = k.publicKey && k.secretKey ? '✅' : '⚪';
+      rows.push([{ text: `${icon} ${k.shortLabel} · 设置 ${k.publicLabel}`, callback_data: `cfg:keycfg:${k.publicField}` }]);
+      rows.push([{ text: `🔑 ${k.shortLabel} · 设置 ${k.secretLabel}`, callback_data: `cfg:keycfg:${k.secretField}` }]);
+    }
+    rows.push([{ text: '⬅️ 返回验证设置（不改变当前启用状态）', callback_data: 'p:verify' }]);
+    return {
+      body: '<b>🗝 全部平台密钥管理</b>\n\n在这里可以给任意平台提前填写密钥，<b>不会影响当前正在使用的人机平台和开关状态</b>。三家密钥分开保存，填入后立即保存。填齐备用平台后返回点选该平台即可切换。',
+      keyboard: rows,
+    };
   }
 
   if (menuId === 'p:cases') {
@@ -473,12 +486,13 @@ export async function handleCallback(env, origin, cb) {
     if (d === 'cfg:add_bio_rule' || d === 'cfg:add_spam_rule') {
       return beginInput(env, uid, chatId, messageId, { type: d === 'cfg:add_bio_rule' ? 'add_bio_rule' : 'add_spam_rule' }, '请按格式回复：<code>30|关键词1+关键词2</code>\n同一行内用 + 分隔的词必须同时出现才加这一条分。', d === 'cfg:add_bio_rule' ? 'p:bio' : 'p:spam');
     }
-    if (d.startsWith('cfg:key:')) {
-      const key = d.slice('cfg:key:'.length);
+    if (d.startsWith('cfg:key:') || d.startsWith('cfg:keycfg:')) {
+      const key = d.startsWith('cfg:keycfg:') ? d.slice('cfg:keycfg:'.length) : d.slice('cfg:key:'.length);
       const meta = Object.values(CAPTCHA_PROVIDERS).find((m) => m.publicField === key || m.secretField === key);
       if (!meta) return;
       const label = meta.publicField === key ? `${meta.label} ${meta.publicLabel}` : `${meta.label} ${meta.secretLabel}（私钥发送后会尝试撤回消息）`;
-      return beginInput(env, uid, chatId, messageId, { type: 'set_key', key }, `请直接回复${label}：`, 'p:verify');
+      const returnTo = d.startsWith('cfg:keycfg:') ? 'cfg:keymenu' : 'p:verify';
+      return beginInput(env, uid, chatId, messageId, { type: 'set_key', key }, `请直接回复${label}：`, returnTo);
     }
     if (d === 'cfg:add_w' || d === 'cfg:del_w') {
       return beginInput(env, uid, chatId, messageId, { type: d === 'cfg:add_w' ? 'add_w' : 'del_w' }, '请输入群数字 ID（如 -1001234567890）：', 'p:wl');
@@ -486,6 +500,7 @@ export async function handleCallback(env, origin, cb) {
     if (d === 'cfg:import_qa') {
       return beginInput(env, uid, chatId, messageId, { type: 'import_qa' }, '请发送 JSON 数组文本或 .json 文件：\n<code>[{"q":"3+4=?","a":"7"},{"q":"地球绕着什么转？","options":["月亮","太阳"],"a":"太阳"}]</code>', 'p:qa');
     }
+    if (d === 'cfg:keymenu') return renderMenu(env, chatId, 'cfg:keymenu', messageId);
     if (d === 'cfg:clear_qa') return renderMenu(env, chatId, 'cfg:clear_qa_confirm', messageId);
     if (d === 'cfg:clear_qa_yes') {
       await DB.clearQuestions(env);

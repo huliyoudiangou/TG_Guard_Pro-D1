@@ -48,28 +48,29 @@ test('后台子菜单原地编辑同一条消息；连续开关/输入完成后�
   assert.equal((await DB.getSettings(env, null)).humanEnabled, true);
   assert.ok(m.text.includes('极验 4'));
 
-  // 开启人机状态下切换到缺密钥的 CF 会被保护；先关人机再切 CF、填 CF 密钥后开启
+  // 开启人机状态下切到缺密钥平台会被保护；通过「全部平台密钥」页在线预填 CF 而不中断当前极验
   m = await tap('cfg:provider:turnstile');
   assert.equal((await DB.getSettings(env, null)).captchaProvider, 'geetest');
   assert.ok(m.text.includes('请先配齐'));
-  await tap('cfg:human'); // 先关人机
+  m = await tap('cfg:keymenu');
+  assert.ok(m.text.includes('全部平台密钥管理'));
+  await tap('cfg:keycfg:turnstile_site_key'); m = await reply('cf-site-test');
+  assert.ok(m.text.includes('全部平台密钥管理'), '预填备用平台密钥后留在密钥子页');
+  await tap('cfg:keycfg:turnstile_secret_key'); await reply('cf-secret-test');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, true, '预填密钥过程当前极验保持开启');
   m = await tap('cfg:provider:turnstile');
-  assert.equal((await DB.getSettings(env, null)).captchaProvider, 'turnstile');
-  await tap('cfg:key:turnstile_site_key'); await reply('cf-site-test');
-  await tap('cfg:key:turnstile_secret_key'); await reply('cf-secret-test');
-  m = await tap('cfg:human');
   let s = await DB.getSettings(env, null);
   assert.equal(s.humanEnabled && s.captchaProvider === 'turnstile', true);
-  assert.ok(m.text.includes('Cloudflare Turnstile') && m.text.includes('人机 + 题库'));
+  assert.ok(m.text.includes('已切换为 Cloudflare Turnstile') && m.text.includes('人机验证：<b>✅ 开启</b>'));
 
   // 切换到 Google reCAPTCHA v2 同理，三家密钥各自保留
   await tap('cfg:provider:recaptcha');
   assert.equal((await DB.getSettings(env, null)).captchaProvider, 'turnstile'); // 缺 Google 密钥被拒
-  await tap('cfg:human');
+  await tap('cfg:keymenu');
+  await tap('cfg:keycfg:recaptcha_site_key'); await reply('gg-site-test');
+  await tap('cfg:keycfg:recaptcha_secret_key'); await reply('gg-secret-test');
+  await tap('p:verify');
   await tap('cfg:provider:recaptcha');
-  await tap('cfg:key:recaptcha_site_key'); await reply('gg-site-test');
-  await tap('cfg:key:recaptcha_secret_key'); await reply('gg-secret-test');
-  await tap('cfg:human');
   s = await DB.getSettings(env, null);
   assert.equal(s.captchaProvider, 'recaptcha');
   assert.equal(s.humanEnabled, true);
