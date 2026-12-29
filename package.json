@@ -1,0 +1,32 @@
+{
+  "name": "tg-guard-pro-d1",
+  "version": "10.0.3",
+  "private": true,
+  "type": "module",
+  "description": "Telegram Guard Pro — Cloudflare Workers + D1 入群验证与简介风控",
+  "repository": { "type": "git", "url": "git+https://github.com/huliyoudiangou/TG_Guard_Pro-D1.git" },
+  "bugs": { "url": "https://github.com/huliyoudiangou/TG_Guard_Pro-D1/issues" },
+  "homepage": "https://github.com/huliyoudiangou/TG_Guard_Pro-D1#readme",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "cloudflare": {
+    "products": ["Workers", "D1"],
+    "bindings": {
+      "BOT_TOKEN": { "description": "Telegram BotFather Token（Secret）" },
+      "ADMIN_ID": { "description": "主管理员 Telegram 数字 ID（Secret）" }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "setup": "node scripts/setup-local.mjs",
+    "deploy": "node scripts/setup-local.mjs",
+    "deploy:quick": "node scripts/setup-local.mjs --update",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "miniflare": "^4.20260100.0",
+    "wrangler": "^4.0.0"
+  }
+}
