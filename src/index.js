@@ -101,7 +101,7 @@ export default {
     }
 
     if (path === '/' && req.method === 'GET') {
-      return Response.json({ service: 'Telegram Guard Pro', version: '10.2.0', health: '/healthz' });
+      return Response.json({ service: 'Telegram Guard Pro', version: '10.3.0', health: '/healthz' });
     }
     return new Response('Not Found', { status: 404 });
   },

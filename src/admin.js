@@ -1,5 +1,5 @@
 import * as DB from './db.js';
-import { DEFAULT_BIO_RULES, DEFAULT_SPAM_RULES } from './config.js';
+import { DEFAULT_BIO_RULES, DEFAULT_SPAM_RULES, CAPTCHA_PROVIDERS, providerKeys } from './config.js';
 import { escapeHtml, isGroupAdmin, isPrimaryAdmin, isPrivilegedAdmin, sendMessage, tgCall } from './telegram.js';
 import { handleVerifyDeepLink, punishBan, startVerification } from './actions.js';
 import { runSetup } from './setup.js';
@@ -32,7 +32,7 @@ async function buildMenu(env, menuId = 'p:home') {
     const pending = await DB.countCases(env);
     const qaCount = await DB.questionCount(env);
     const body = `<b>🛡 Telegram Guard Pro v10 控制台</b>\n\n` +
-      `极验验证：<b>${settings.geetestEnabled ? '✅ 开启' : '🔴 关闭'}</b>\n` +
+      `人机验证：<b>${settings.humanEnabled ? `✅ 开启（${escapeHtml(CAPTCHA_PROVIDERS[settings.captchaProvider].label)}）` : '🔴 关闭'}</b>\n` +
       `题库问答：<b>${settings.enableQa ? '✅ 开启' : '关闭'}</b>（${qaCount} 题）\n` +
       `观察期：<b>${settings.watchHours}h</b> / 禁外链 ${settings.watchBlockLinks ? '✅' : '❌'}\n` +
       `简介阈值：复核 ≥${settings.bioReviewScore} / 封禁 ≥${settings.bioBlockScore}\n` +
@@ -59,12 +59,15 @@ async function buildMenu(env, menuId = 'p:home') {
 
   if (menuId === 'p:verify') {
     const s = await DB.getSettings(env, null);
-    const keyStatus = s.geetest_id && s.geetest_key ? '✅ 已配齐' : '⚠️ 未配齐（开启极验前必须先配置）';
+    const cur = providerKeys(s, s.captchaProvider);
+    const stateIcon = (pid) => { const k = providerKeys(s, pid); return k.publicKey && k.secretKey ? '✅' : '⚪'; };
     return {
-      body: `<b>⚙️ 验证方式（极验 + 题库）</b>\n\n极验验证：<b>${s.geetestEnabled ? '✅ 开启' : '🔴 关闭'}</b>\n题库验证：<b>${s.enableQa ? '✅ 开启' : '🔴 关闭'}</b>（当前 ${await DB.questionCount(env)} 题）\n极验密钥：${keyStatus}\n\n支持三种组合：只开题库（默认）、只开极验、极验+题库。为保障入群安全，<b>禁止两个同时关闭</b>。\n\n默认观察期：${s.watchHours} 小时 / 观察期禁外链 ${s.watchBlockLinks ? '开' : '关'}`,
+      body: `<b>⚙️ 验证方式与平台选择</b>\n\n题库验证：<b>${s.enableQa ? '✅ 开启' : '🔴 关闭'}</b>（当前 ${await DB.questionCount(env)} 题）\n人机验证：<b>${s.humanEnabled ? '✅ 开启' : '🔴 关闭'}</b>\n当前平台：<b>${escapeHtml(cur.label)}</b>（密钥 ${cur.publicKey && cur.secretKey ? '✅ 已配齐' : '⚠️ 未配齐'}）\n各平台密钥状态：极验 ${stateIcon('geetest')} / CF ${stateIcon('turnstile')} / Google ${stateIcon('recaptcha')}\n\n可组合：只开题库（默认）、只开人机验证、题库+人机验证。<b>禁止两个同时关闭</b>；开启人机或切换已启用平台前会检查对应平台密钥。三家密钥分开保存，互不影响。\n\n默认观察期：${s.watchHours} 小时 / 观察期禁外链 ${s.watchBlockLinks ? '开' : '关'}`,
       keyboard: [
-        [{ text: s.geetestEnabled ? '🔴 关闭极验' : '🟢 开启极验', callback_data: 'cfg:geetest' }, { text: s.enableQa ? '🔴 关闭题库' : '🟢 开启题库', callback_data: 'cfg:qa' }],
-        [{ text: '📝 设置极验 captcha_id', callback_data: 'cfg:key:geetest_id' }, { text: '🔑 设置极验 captcha_key', callback_data: 'cfg:key:geetest_key' }],
+        [{ text: s.humanEnabled ? '🔴 关闭人机验证' : '🟢 开启人机验证', callback_data: 'cfg:human' }, { text: s.enableQa ? '🔴 关闭题库' : '🟢 开启题库', callback_data: 'cfg:qa' }],
+        [{ text: `${s.captchaProvider === 'geetest' ? '✅ ' : ''}极验 4 ${stateIcon('geetest')}`, callback_data: 'cfg:provider:geetest' }, { text: `${s.captchaProvider === 'turnstile' ? '✅ ' : ''}CF Turnstile ${stateIcon('turnstile')}`, callback_data: 'cfg:provider:turnstile' }],
+        [{ text: `${s.captchaProvider === 'recaptcha' ? '✅ ' : ''}Google reCAPTCHA v2 ${stateIcon('recaptcha')}`, callback_data: 'cfg:provider:recaptcha' }],
+        [{ text: `📝 设置 ${cur.shortLabel} ${cur.publicLabel}`, callback_data: `cfg:key:${cur.publicField}` }, { text: `🔑 设置 ${cur.shortLabel} ${cur.secretLabel}`, callback_data: `cfg:key:${cur.secretField}` }],
         [{ text: '修改观察期小时数', callback_data: 'cfg:watch' }, { text: s.watchBlockLinks ? '关闭观察期禁外链' : '开启观察期禁外链', callback_data: 'cfg:watch_links' }],
         [{ text: '⬅️ 返回控制台', callback_data: 'p:home' }],
       ],
@@ -248,11 +251,11 @@ export async function handlePrivateMessage(env, origin, msg) {
     if (cmd === 'key') {
       const parts = arg.split(/\s+/);
       const key = String(parts.shift() || '').toLowerCase();
-      const allowed = ['geetest_id', 'geetest_key'];
-      if (!allowed.includes(key) || !parts.length) throw new Error('用法：/key geetest_id 你的captcha_id 或 /key geetest_key 你的captcha_key');
+      const allowed = ['geetest_id', 'geetest_key', 'turnstile_site_key', 'turnstile_secret_key', 'recaptcha_site_key', 'recaptcha_secret_key'];
+      if (!allowed.includes(key) || !parts.length) throw new Error('用法：/key geetest_id|geetest_key|turnstile_site_key|turnstile_secret_key|recaptcha_site_key|recaptcha_secret_key <值>');
       await tgCall(env, 'deleteMessage', { chat_id: cid, message_id: msg.message_id }, { retries: 1 }).catch(() => {});
       await DB.setConfig(env, key, parts.join(' '));
-      return renderMenu(env, cid, 'cfg:keymenu', null, `✅ ${key} 已保存`);
+      return renderMenu(env, cid, 'p:verify', null, `✅ ${key} 已保存`);
     }
   } catch (err) {
     await DB.addLog(env, 'admin_command_error', { userId: uid, reason: err.message });
@@ -326,6 +329,12 @@ async function runStateInput(env, msg, state, text) {
   throw new Error('未知的输入状态，请取消后重试');
 }
 
+async function applyHumanSwitch(env, enabled, provider) {
+  await DB.setConfig(env, 'captcha_enabled', enabled ? 'true' : 'false');
+  await DB.setConfig(env, 'geetest_enabled', enabled && provider === 'geetest' ? 'true' : 'false');
+  await DB.setConfig(env, 'captcha_mode', enabled ? provider : 'off');
+}
+
 export async function handleCallback(env, origin, cb) {
   const d = cb.data || '';
   const chatId = cb.message?.chat?.id;
@@ -391,33 +400,46 @@ export async function handleCallback(env, origin, cb) {
   if (!isPrimaryAdmin(env, uid)) return answer('无权限：仅主管理员可修改全局配置', true);
   await DB.delState(env, uid);
 
-  // 两个独立开关：禁止双关；开启极验前必须先配齐 captcha_id 与 captcha_key。
-  if (d === 'cfg:geetest') {
+  // 题库开关 + 人机总开关 + 平台单选；禁止双关，启用/切换前检查目标平台密钥。
+  if (d === 'cfg:human' || d === 'cfg:geetest') {
     const s = await DB.getSettings(env, null);
-    if (s.geetestEnabled) {
+    const cur = providerKeys(s, s.captchaProvider);
+    if (s.humanEnabled) {
       if (!s.enableQa) {
-        await answer('题库和极验不能同时关闭', true);
-        return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 禁止两个同时关闭：请先开启题库，再关闭极验。');
+        await answer('题库和人机验证不能同时关闭', true);
+        return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 禁止两个同时关闭：请先开启题库，再关闭人机验证。');
       }
-      await DB.setConfig(env, 'geetest_enabled', 'false');
-      await DB.setConfig(env, 'captcha_mode', 'off');
+      await applyHumanSwitch(env, false, s.captchaProvider);
       await answer();
-      return renderMenu(env, chatId, 'p:verify', messageId, '✅ 已关闭极验，当前为「只开题库」模式');
+      return renderMenu(env, chatId, 'p:verify', messageId, '✅ 已关闭人机验证，当前为「只开题库」模式');
     }
-    if (!s.geetest_id || !s.geetest_key) {
-      await answer('请先配置极验 captcha_id 和 captcha_key', true);
-      return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 极验密钥未配齐，未开启极验。请先点击下方两个密钥按钮分别填入 captcha_id 和 captcha_key（也可配置 GEETEST_ID / GEETEST_KEY Secrets）。');
+    if (!cur.publicKey || !cur.secretKey) {
+      await answer(`请先配置 ${cur.shortLabel} 的两个密钥`, true);
+      return renderMenu(env, chatId, 'p:verify', messageId, `⚠️ ${cur.label} 密钥未配齐，未开启人机验证。请分别填写 ${cur.publicLabel} 和 ${cur.secretLabel}（存于 D1 后永久保留，也可配置对应 Worker Secrets）。`);
     }
-    await DB.setConfig(env, 'geetest_enabled', 'true');
-    await DB.setConfig(env, 'captcha_mode', 'geetest');
+    await applyHumanSwitch(env, true, s.captchaProvider);
     await answer();
-    return renderMenu(env, chatId, 'p:verify', messageId, s.enableQa ? '✅ 已开启极验，当前为「极验 + 题库」双验证' : '✅ 已开启极验，当前为「只开极验」模式');
+    return renderMenu(env, chatId, 'p:verify', messageId, s.enableQa ? `✅ 已开启人机验证（${cur.label}），当前为「人机 + 题库」` : `✅ 已开启人机验证（${cur.label}），当前为「只开人机」`);
+  }
+  if (d.startsWith('cfg:provider:')) {
+    const pid = d.split(':')[2];
+    if (!CAPTCHA_PROVIDERS[pid]) return;
+    const s = await DB.getSettings(env, null);
+    const target = providerKeys(s, pid);
+    if (s.humanEnabled && pid !== s.captchaProvider && (!target.publicKey || !target.secretKey)) {
+      await answer(`${target.shortLabel} 密钥未配齐，暂不能切换`, true);
+      return renderMenu(env, chatId, 'p:verify', messageId, `⚠️ 人机验证当前已开启。切换到 ${target.label} 前请先配齐它的 ${target.publicLabel} 与 ${target.secretLabel}（也可以先关闭人机总开关，再自由切换预选平台）。`);
+    }
+    await DB.setConfig(env, 'captcha_provider', pid);
+    if (s.humanEnabled) await applyHumanSwitch(env, true, pid);
+    await answer();
+    return renderMenu(env, chatId, 'p:verify', messageId, `✅ 人机平台已切换为 ${target.label}（各家已填密钥均保留）`);
   }
   if (d === 'cfg:qa') {
     const s = await DB.getSettings(env, null);
-    if (s.enableQa && !s.geetestEnabled) {
-      await answer('题库和极验不能同时关闭', true);
-      return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 题库和极验不能同时关闭：请先配置并开启极验，再关闭题库。');
+    if (s.enableQa && !s.humanEnabled) {
+      await answer('题库和人机验证不能同时关闭', true);
+      return renderMenu(env, chatId, 'p:verify', messageId, '⚠️ 题库和人机验证不能同时关闭：请先开启人机验证，再关闭题库。');
     }
     await DB.setConfig(env, 'enable_qa', s.enableQa ? 'false' : 'true');
     await answer();
@@ -453,8 +475,9 @@ export async function handleCallback(env, origin, cb) {
     }
     if (d.startsWith('cfg:key:')) {
       const key = d.slice('cfg:key:'.length);
-      if (!['geetest_id', 'geetest_key'].includes(key)) return;
-      const label = key === 'geetest_id' ? '极验 captcha_id（验证 ID）' : '极验 captcha_key（验证私钥，发送后会尝试撤回消息）';
+      const meta = Object.values(CAPTCHA_PROVIDERS).find((m) => m.publicField === key || m.secretField === key);
+      if (!meta) return;
+      const label = meta.publicField === key ? `${meta.label} ${meta.publicLabel}` : `${meta.label} ${meta.secretLabel}（私钥发送后会尝试撤回消息）`;
       return beginInput(env, uid, chatId, messageId, { type: 'set_key', key }, `请直接回复${label}：`, 'p:verify');
     }
     if (d === 'cfg:add_w' || d === 'cfg:del_w') {

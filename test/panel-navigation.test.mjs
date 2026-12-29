@@ -24,54 +24,76 @@ test('后台子菜单原地编辑同一条消息；连续开关/输入完成后�
     return tg.edited.at(-1);
   };
 
-  // 进入验证子菜单（原地编辑，不发新主页）；默认只开题库且已有 50 道内置题
+  // 进入验证子菜单：默认只开题库，平台预选极验 4
   let m = await tap('p:verify');
   assert.equal(m.message_id, panel.message_id);
-  assert.ok(m.text.includes('验证方式（极验 + 题库）'));
-  assert.ok(m.text.includes('当前 50 题'));
+  assert.ok(m.text.includes('验证方式与平台选择') && m.text.includes('当前 50 题'));
 
-  // 题库单独开启时禁止关闭题库（防双关）
+  // 防双关
   const sentCountBeforeToggle = tg.sent.length;
-  m = await tap('cfg:qa');
+  await tap('cfg:qa');
   assert.equal((await DB.getSettings(env, null)).enableQa, true);
-  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
-  assert.equal(tg.sent.length, sentCountBeforeToggle, '开关切换不额外发送主页消息');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, false);
+  assert.equal(tg.sent.length, sentCountBeforeToggle);
 
-  // 清空密钥后点开启极验会被拦截；填入密钥后可开启双验证
+  // 极验缺密钥时开启人机被拦截；填极验密钥后可开启
   env.GEETEST_ID = ''; env.GEETEST_KEY = '';
   await DB.setConfig(env, 'geetest_id', ''); await DB.setConfig(env, 'geetest_key', '');
-  m = await tap('cfg:geetest');
-  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
-  assert.ok(m.text.includes('极验密钥未配齐'));
+  m = await tap('cfg:human');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, false);
+  assert.ok(m.text.includes('密钥未配齐'));
+  await tap('cfg:key:geetest_id'); await reply('gt-my-id');
+  await tap('cfg:key:geetest_key'); await reply('gt-my-key');
+  m = await tap('cfg:human');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, true);
+  assert.ok(m.text.includes('极验 4'));
 
-  await tap('cfg:key:geetest_id');
-  await reply('gt-my-id');
-  await tap('cfg:key:geetest_key');
-  await reply('gt-my-key');
-  m = await tap('cfg:geetest');
-  assert.equal((await DB.getSettings(env, null)).geetestEnabled, true);
-  assert.ok(m.text.includes('极验 + 题库'));
+  // 开启人机状态下切换到缺密钥的 CF 会被保护；先关人机再切 CF、填 CF 密钥后开启
+  m = await tap('cfg:provider:turnstile');
+  assert.equal((await DB.getSettings(env, null)).captchaProvider, 'geetest');
+  assert.ok(m.text.includes('请先配齐'));
+  await tap('cfg:human'); // 先关人机
+  m = await tap('cfg:provider:turnstile');
+  assert.equal((await DB.getSettings(env, null)).captchaProvider, 'turnstile');
+  await tap('cfg:key:turnstile_site_key'); await reply('cf-site-test');
+  await tap('cfg:key:turnstile_secret_key'); await reply('cf-secret-test');
+  m = await tap('cfg:human');
+  let s = await DB.getSettings(env, null);
+  assert.equal(s.humanEnabled && s.captchaProvider === 'turnstile', true);
+  assert.ok(m.text.includes('Cloudflare Turnstile') && m.text.includes('人机 + 题库'));
 
-  // 关闭题库后成为只开极验，此时禁止再关闭极验
+  // 切换到 Google reCAPTCHA v2 同理，三家密钥各自保留
+  await tap('cfg:provider:recaptcha');
+  assert.equal((await DB.getSettings(env, null)).captchaProvider, 'turnstile'); // 缺 Google 密钥被拒
+  await tap('cfg:human');
+  await tap('cfg:provider:recaptcha');
+  await tap('cfg:key:recaptcha_site_key'); await reply('gg-site-test');
+  await tap('cfg:key:recaptcha_secret_key'); await reply('gg-secret-test');
+  await tap('cfg:human');
+  s = await DB.getSettings(env, null);
+  assert.equal(s.captchaProvider, 'recaptcha');
+  assert.equal(s.humanEnabled, true);
+  assert.equal(s.turnstile_secret_key, 'cf-secret-test');
+  assert.equal(s.geetest_key, 'gt-my-key');
+
+  // 只开人机时禁止关人机；再开题库回正常
   await tap('cfg:qa');
   assert.equal((await DB.getSettings(env, null)).enableQa, false);
-  await tap('cfg:geetest');
-  assert.equal((await DB.getSettings(env, null)).geetestEnabled, true);
-  // 重新打开题库并关闭极验，回到默认只开题库
+  await tap('cfg:human');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, true);
   await tap('cfg:qa');
-  m = await tap('cfg:geetest');
-  assert.equal((await DB.getSettings(env, null)).geetestEnabled, false);
-  assert.equal((await DB.getSettings(env, null)).enableQa, true);
-  assert.ok(m.text.includes('只开题库') && !m.text.includes('控制台'));
+  await tap('cfg:human');
+  m = await tap('p:verify');
+  assert.equal((await DB.getSettings(env, null)).humanEnabled, false);
 
-  // 修改观察期：错误输入保留状态，正确输入回到 p:verify
+  // 修改观察期：错误输入保留状态，正确输入回到验证子菜单
   m = await tap('cfg:watch');
   assert.ok(m.text.includes('输入设置'));
   m = await reply('abc');
   assert.ok(m.text.includes('输入有误'));
-  assert.ok(await DB.getState(env, 1), '错误后输入状态保留');
+  assert.ok(await DB.getState(env, 1));
   m = await reply('12');
-  assert.ok(m.text.includes('观察期已设为 12 小时') && m.text.includes('验证方式（极验 + 题库）'));
+  assert.ok(m.text.includes('观察期已设为 12 小时') && m.text.includes('验证方式与平台选择'));
   assert.ok(!m.text.includes('控制台'), '表单完成后返回验证子菜单而非主页');
   assert.equal((await DB.getSettings(env, null)).watchHours, 12);
 

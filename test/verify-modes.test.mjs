@@ -73,7 +73,7 @@ function runPageScript(html, initData, fetchImpl) {
     els.set(id, { id, value: '', disabled: true, textContent: '', className: '', style: {}, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   }
   const appendedScripts = [];
-  let gtCallback = null, gtSuccess = null, gtResetCount = 0;
+  let gtCallback = null, gtSuccess = null, gtResetCount = 0, tsResetCount = 0, ggResetCount = 0;
   const windowObj = {
     Telegram: { WebApp: { initData, ready() {}, expand() {}, close() {} } },
   };
@@ -89,6 +89,14 @@ function runPageScript(html, initData, fetchImpl) {
       head: { appendChild(el) { appendedScripts.push(el); } },
     },
   };
+  windowObj.turnstile = {
+    render(sel, opts) { windowObj._tsOpts = opts; return 77; },
+    reset(id) { tsResetCount++; windowObj._tsLastResetId = id; },
+  };
+  windowObj.grecaptcha = {
+    render(el, opts) { windowObj._ggOpts = opts; return 88; },
+    reset(id) { ggResetCount++; windowObj._ggLastResetId = id; },
+  };
   windowObj.initGeetest4 = (cfg, cb) => {
     windowObj._lastGtConfig = cfg;
     cb({
@@ -100,7 +108,17 @@ function runPageScript(html, initData, fetchImpl) {
     });
   };
   vm.runInNewContext(scripts[0], context);
-  return { els, appendedScripts, windowObj, triggerGtSuccess() { assert.ok(gtSuccess); gtSuccess(); }, getResetCount() { return gtResetCount; } };
+  return {
+    els, appendedScripts, windowObj,
+    triggerGtSuccess() { assert.ok(gtSuccess); gtSuccess(); },
+    triggerTsToken(t) { windowObj._tsOpts.callback(t); },
+    triggerTsExpire() { windowObj._tsOpts['expired-callback'](); },
+    triggerGgToken(t) { windowObj._ggOpts.callback(t); },
+    triggerGgExpire() { windowObj._ggOpts['expired-callback'](); },
+    getResetCount() { return gtResetCount; },
+    getTsResetCount() { return tsResetCount; },
+    getGgResetCount() { return ggResetCount; },
+  };
 }
 
 test('默认只开题库：模拟真实页面脚本，输入答案立即解锁按钮且不加载极验脚本', async (t) => {
@@ -200,7 +218,7 @@ test('极验 + 题库双开：两个都满足才通过；答错题目不消耗�
   const row = await DB.findActiveSession(env, uid, chatId);
   const { html, token } = await getSessionPage(env, row);
   assert.ok(html.includes('gt4.js') && html.includes('initGeetest4'));
-  assert.ok(html.includes('id="ans"') && html.includes('① 完成极验验证'));
+  assert.ok(html.includes('id="ans"') && html.includes('① 完成人机验证'));
 
   const initData = await createInitData(env.BOT_TOKEN, uid);
   const gt = gtToken();

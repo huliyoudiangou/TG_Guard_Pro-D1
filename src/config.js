@@ -1,4 +1,4 @@
-export const VERSION = '10.2.0';
+export const VERSION = '10.3.0';
 
 export const FULL_RESTRICTIONS = {
   can_send_messages: false,
@@ -59,6 +59,8 @@ export const DEFAULT_SPAM_RULES = [
 export const DEFAULT_CONFIG = {
   bot_username: '',
   captcha_mode: 'off',
+  captcha_enabled: '',
+  captcha_provider: 'geetest',
   geetest_enabled: 'false',
   enable_qa: 'true',
 
@@ -73,7 +75,27 @@ export const DEFAULT_CONFIG = {
   whitelist: '',
   geetest_id: '',
   geetest_key: '',
+  turnstile_site_key: '',
+  turnstile_secret_key: '',
+  recaptcha_site_key: '',
+  recaptcha_secret_key: '',
 };
+
+export const CAPTCHA_PROVIDERS = {
+  geetest: { label: '极验 4', shortLabel: '极验 4', publicField: 'geetest_id', secretField: 'geetest_key', publicLabel: 'captcha_id', secretLabel: 'captcha_key' },
+  turnstile: { label: 'Cloudflare Turnstile', shortLabel: 'CF Turnstile', publicField: 'turnstile_site_key', secretField: 'turnstile_secret_key', publicLabel: 'Site Key', secretLabel: 'Secret Key' },
+  recaptcha: { label: 'Google reCAPTCHA v2', shortLabel: 'Google v2', publicField: 'recaptcha_site_key', secretField: 'recaptcha_secret_key', publicLabel: 'Site Key', secretLabel: 'Secret Key' },
+};
+
+export function providerKeys(settings, providerId = settings.captchaProvider) {
+  const meta = CAPTCHA_PROVIDERS[providerId] || CAPTCHA_PROVIDERS.geetest;
+  return {
+    ...meta,
+    id: providerId,
+    publicKey: String(settings[meta.publicField] || ''),
+    secretKey: String(settings[meta.secretField] || ''),
+  };
+}
 
 export const BUILTIN_SEED_VERSION = '2';
 export const BUILTIN_QUESTION_TARGET = 50;

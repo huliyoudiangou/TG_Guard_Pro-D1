@@ -110,8 +110,9 @@ export async function setGroupConfig(env, chatId, patch) {
 }
 
 const ENV_MAP = {
-  geetest_id: 'GEETEST_ID',
-  geetest_key: 'GEETEST_KEY',
+  geetest_id: 'GEETEST_ID', geetest_key: 'GEETEST_KEY',
+  turnstile_site_key: 'TURNSTILE_SITE_KEY', turnstile_secret_key: 'TURNSTILE_SECRET_KEY',
+  recaptcha_site_key: 'RECAPTCHA_SITE_KEY', recaptcha_secret_key: 'RECAPTCHA_SECRET_KEY',
 };
 
 function builtinQuestionRow(item) {
@@ -141,7 +142,7 @@ export async function getSettings(env, chatId = null) {
   for (const key of Object.keys(DEFAULT_CONFIG)) {
     if (all[key] !== undefined) merged[key] = all[key];
   }
-  for (const key of ['geetest_enabled', 'enable_qa', 'watch_hours', 'watch_block_links', 'bio_block_score', 'bio_review_score']) {
+  for (const key of ['captcha_enabled', 'captcha_provider', 'geetest_enabled', 'enable_qa', 'watch_hours', 'watch_block_links', 'bio_block_score', 'bio_review_score']) {
     if (group[key] !== undefined) merged[key] = String(group[key]);
   }
   for (const [cfgKey, envKey] of Object.entries(ENV_MAP)) {
@@ -155,9 +156,15 @@ export async function getSettings(env, chatId = null) {
   merged.verifiedTtlDays = clampInt(all.verified_ttl_days ?? DEFAULT_CONFIG.verified_ttl_days, 7, 1, 3650);
   merged.watchBlockLinks = merged.watch_block_links !== 'false';
   merged.enableQa = merged.enable_qa === 'true';
-  merged.geetestEnabled = merged.geetest_enabled === 'true';
-  // 两个独立模块派生页面模式：默认只开题库；不再读取旧的循环 captcha_mode。
-  merged.captcha_mode = merged.geetestEnabled ? 'geetest' : 'off';
+  // 新库默认人机验证关闭；若已有 geetest_enabled=true 且尚未写新字段，继承当前已开启状态。
+  const humanRaw = group.captcha_enabled !== undefined
+    ? group.captcha_enabled
+    : (all.captcha_enabled !== undefined && all.captcha_enabled !== '' ? all.captcha_enabled : merged.geetest_enabled);
+  merged.humanEnabled = humanRaw === 'true';
+  const rawProvider = String(group.captcha_provider || all.captcha_provider || 'geetest');
+  merged.captchaProvider = ['geetest', 'turnstile', 'recaptcha'].includes(rawProvider) ? rawProvider : 'geetest';
+  merged.geetestEnabled = merged.humanEnabled && merged.captchaProvider === 'geetest'; // 兼容旧字段读取
+  merged.captcha_mode = merged.humanEnabled ? merged.captchaProvider : 'off';
   merged.whitelistOnly = (group.whitelist_only ?? all.whitelist_only ?? 'false') === 'true';
   merged.whitelist = String(all.whitelist || '').split(',').map((s) => s.trim()).filter(Boolean);
   return merged;

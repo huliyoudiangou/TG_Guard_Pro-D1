@@ -19,7 +19,7 @@ export async function healthReport(env) {
     } catch { checks.dbReady = false; }
   }
   const ok = Object.values(checks).every(Boolean);
-  return { ok, version: '10.2.0', checks, status: ok ? 'ready' : 'needs_setup' };
+  return { ok, version: '10.3.0', checks, status: ok ? 'ready' : 'needs_setup' };
 }
 
 export async function runSetup(env, publicUrl) {

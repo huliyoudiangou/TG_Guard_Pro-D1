@@ -67,9 +67,17 @@ export async function makeTelegramMock(t) {
       const captchaId = u.searchParams.get('captcha_id');
       const signOk = params.sign_token === expectedSign;
       state.captchaRequests = state.captchaRequests || [];
-      state.captchaRequests.push({ url, captchaId, params, signOk });
+      state.captchaRequests.push({ kind: 'geetest', url, captchaId, params, signOk });
       const ok = state.captchaSuccess && signOk && captchaId === 'gt-test-id';
       return Response.json({ status: ok ? 'success' : 'error', result: ok ? 'success' : 'fail', reason: state.captchaBypass ? 'bypass status' : undefined });
+    }
+    if (url.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify') || url.startsWith('https://www.google.com/recaptcha/api/siteverify')) {
+      const kind = url.includes('turnstile') ? 'turnstile' : 'recaptcha';
+      const params = Object.fromEntries(new URLSearchParams(String(options.body || '')));
+      state.captchaRequests = state.captchaRequests || [];
+      state.captchaRequests.push({ kind, url, params });
+      const ok = state.captchaSuccess && Boolean(params.secret) && Boolean(params.response) && params.response !== 'bad-token';
+      return Response.json({ success: ok, hostname: state.captchaHostname || 'guard.example.workers.dev' });
     }
     if (!url.startsWith('https://api.telegram.org/bot')) throw new Error(`Unexpected external fetch in test: ${url}`);
     const method = url.split('/').pop();

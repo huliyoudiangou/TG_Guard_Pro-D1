@@ -322,11 +322,12 @@ export async function handleVerifySubmit(req, env, ctx) {
     }
   }
 
-  if (!settings.enableQa && !settings.geetestEnabled) {
-    return Response.json({ ok: false, msg: '后台未启用题库或极验验证，请管理员检查设置', retry: false });
+  if (!settings.enableQa && !settings.humanEnabled) {
+    return Response.json({ ok: false, msg: '后台未启用题库或人机验证，请管理员检查设置', retry: false });
   }
-  const captcha = await verifyCaptcha(settings.geetestEnabled ? 'geetest' : 'off', body.t, settings, ip);
-  if (!captcha.ok) return Response.json({ ok: false, msg: captcha.error, resetCaptcha: settings.geetestEnabled });
+  settings.expected_hostnames = [new URL(req.url).hostname.toLowerCase(), ...(env.WORKER_URL ? [new URL(env.WORKER_URL).hostname.toLowerCase()] : [])];
+  const captcha = await verifyCaptcha(settings.humanEnabled ? settings.captchaProvider : 'off', body.t, settings, ip);
+  if (!captcha.ok) return Response.json({ ok: false, msg: captcha.error, resetCaptcha: settings.humanEnabled });
 
   // 解禁前重新拉最新简介，防“进群干净、过验证后换简介”。
   let freshBio = '';

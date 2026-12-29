@@ -135,7 +135,7 @@ export async function startVerification(env, user, chatId, origin) {
   if (existing) return existing;
 
   const settings = await DB.getSettings(env, chatId);
-  if (!settings.enableQa && !settings.geetestEnabled) {
+  if (!settings.enableQa && !settings.humanEnabled) {
     await DB.addLog(env, 'verify_config_disabled', { chatId, reason: '题库与极验均未开启，拒绝放行未验证用户' });
     return null;
   }

@@ -167,7 +167,7 @@ async function main() {
     const sessionSecret = oldEnv.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
     const adminApiKey = oldEnv.ADMIN_API_KEY || crypto.randomBytes(24).toString('hex');
     const secrets = { BOT_TOKEN: botToken, ADMIN_ID: adminId, SESSION_SECRET: sessionSecret, ADMIN_API_KEY: adminApiKey };
-    for (const key of ['GEETEST_ID', 'GEETEST_KEY']) {
+    for (const key of ['GEETEST_ID', 'GEETEST_KEY', 'TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY']) {
       if (process.env[key]) secrets[key] = process.env[key];
     }
     saveDotenv(dotenvPath, secrets);
